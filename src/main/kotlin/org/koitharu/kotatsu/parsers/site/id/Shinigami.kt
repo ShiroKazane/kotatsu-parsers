@@ -15,9 +15,8 @@ import java.util.*
 internal class Shinigami(context: MangaLoaderContext) :
 	PagedMangaParser(context, MangaParserSource.SHINIGAMI, 24) {
 
-	override val configKeyDomain = ConfigKey.Domain("id.shinigami.asia")
-	private val apiSuffix = "api.shngm.io/v1"
-	private val cdnSuffix = "storage.shngm.id"
+	override val configKeyDomain = ConfigKey.Domain("s1.shinigami.mx")
+	private val apiSuffix = "api.shinigami.io/v1"
 
 	override fun onCreateConfig(keys: MutableCollection<ConfigKey<*>>) {
 		super.onCreateConfig(keys)
@@ -67,16 +66,16 @@ internal class Shinigami(context: MangaLoaderContext) :
 			append("https://")
 			append(apiSuffix)
 			append("/manga/list")
-			append("?page=")
-			append(page.toString())
-			append("&page_size=")
+			append("?offset=")
+			append(((page - 1) * pageSize).toString())
+			append("&limit=")
 			append(pageSize)
 
 			append("&sort=")
 			append(
 				when (order) {
 					SortOrder.POPULARITY, SortOrder.POPULARITY_ASC -> "popularity"
-					SortOrder.NEWEST, SortOrder.NEWEST_ASC -> "latest"
+					SortOrder.NEWEST, SortOrder.NEWEST_ASC -> "new_manga"
 					SortOrder.RATING, SortOrder.RATING_ASC -> "rating"
 					else -> "latest"
 				},
@@ -101,30 +100,21 @@ internal class Shinigami(context: MangaLoaderContext) :
 				)
 			}
 
-			if (filter.types.isNotEmpty()) {
-				filter.types.forEach {
-					append("&format=")
-					append(
-						when (it) {
-							ContentType.MANGA -> "manga"
-							ContentType.MANHUA -> "manhua"
-							ContentType.MANHWA -> "manhwa"
-							else -> ""
-						},
-					)
-				}
+			filter.types.oneOrThrowIfMany()?.let {
+				append("&format=")
+				append(
+					when (it) {
+						ContentType.MANGA -> "manga"
+						ContentType.MANHUA -> "manhua"
+						ContentType.MANHWA -> "manhwa"
+						else -> ""
+					},
+				)
 			}
 
 			if (filter.tags.isNotEmpty()) {
-				append("&genre_include=")
+				append("&genre=")
 				filter.tags.joinTo(this, separator = ",") { it.key }
-				append("&genre_include_mode=and")
-			}
-
-			if (filter.tagsExclude.isNotEmpty()) {
-				append("&genre_exclude=")
-				filter.tagsExclude.joinTo(this, separator = ",") { it.key }
-				append("&genre_exclude_mode=and")
 			}
 
 			if (!filter.author.isNullOrEmpty()) {
@@ -216,7 +206,7 @@ internal class Shinigami(context: MangaLoaderContext) :
 	}
 
 	private suspend fun getChapters(mangaId: String): List<MangaChapter> {
-		val url = "https://$apiSuffix/chapter/$mangaId/list?page=1&page_size=9999&sort_by=chapter_number&sort_order=asc"
+		val url = "https://$apiSuffix/chapter/$mangaId/list?limit=2000&offset=0&sort_by=chapter_number&sort_order=asc"
 		val json = webClient.httpGet(url).parseJson()
 		val data = json.getJSONArray("data")
 
@@ -241,13 +231,14 @@ internal class Shinigami(context: MangaLoaderContext) :
 	override suspend fun getPages(chapter: MangaChapter): List<MangaPage> {
 		val json = webClient.httpGet("https://$apiSuffix/${chapter.url}").parseJson()
 		val data = json.getJSONObject("data")
+		val baseUrl = data.getString("base_url")
 		val chapterData = data.getJSONObject("chapter")
 		val basePath = chapterData.getString("path")
 		val datas = chapterData.getJSONArray("data")
 
 		return List(datas.length()) { i ->
 			val imgExt = datas.getString(i)
-			val imageUrl = "https://$cdnSuffix$basePath$imgExt"
+			val imageUrl = "$baseUrl$basePath$imgExt"
 
 			MangaPage(
 				id = generateUid(imageUrl),
@@ -259,7 +250,7 @@ internal class Shinigami(context: MangaLoaderContext) :
 	}
 
 	private suspend fun fetchTags(): Set<MangaTag> {
-		val json = webClient.httpGet("https://$apiSuffix/genre/list").parseJson()
+		val json = webClient.httpGet("https://$apiSuffix/taxonomy/list?type=genre&limit=100").parseJson()
 
 		return json.getJSONArray("data").mapJSONToSet { x ->
 			MangaTag(

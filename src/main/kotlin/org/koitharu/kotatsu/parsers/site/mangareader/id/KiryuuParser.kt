@@ -42,7 +42,7 @@ import java.util.TimeZone
 internal class KiryuuParser(
     context: MangaLoaderContext,
 ) : PagedMangaParser(context, MangaParserSource.KIRYUU, pageSize = 24) {
-    override val configKeyDomain = ConfigKey.Domain("v7.kiryuu.to")
+    override val configKeyDomain = ConfigKey.Domain("v8.kiryuu.to")
 
     override val availableSortOrders: Set<SortOrder> =
         EnumSet.of(

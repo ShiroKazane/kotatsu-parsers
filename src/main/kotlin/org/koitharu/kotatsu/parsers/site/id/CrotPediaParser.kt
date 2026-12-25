@@ -2,6 +2,7 @@ package org.koitharu.kotatsu.parsers.site.id
 
 import okhttp3.Headers
 import okhttp3.HttpUrl
+import org.jsoup.nodes.Document
 import org.koitharu.kotatsu.parsers.MangaLoaderContext
 import org.koitharu.kotatsu.parsers.MangaParserAuthProvider
 import org.koitharu.kotatsu.parsers.MangaSourceParser
@@ -256,15 +257,30 @@ internal class CrotPediaParser(
         get() = "https://$DOMAIN/login/"
 
     override suspend fun isAuthorized(): Boolean =
-        context.cookieJar
-            .getCookies(DOMAIN)
-            .any { it.name.contains("wordpress_logged_in") }
+        runCatching {
+            val doc = webClient.httpGet("https://$DOMAIN/profile/").parseHtml()
+            isLoggedIn(doc)
+        }.getOrDefault(false)
 
     override suspend fun getUsername(): String {
-        val body = webClient.httpGet("https://$DOMAIN/").parseHtml().body()
-        return body.selectFirst("#wp-admin-bar-my-account a span")?.textOrNull()
-            ?: body.selectFirst("a[href*='/profile/'], a[href*='/account/']")?.textOrNull()?.nullIfEmpty()
+        val doc = webClient.httpGet("https://$DOMAIN/").parseHtml()
+        if (!isLoggedIn(doc)) throw AuthRequiredException(source)
+        return doc.selectFirst("#wp-admin-bar-my-account a span")?.textOrNull()
+            ?: doc.selectFirst("a[href*='/profile/'], a[href*='/account/']")?.textOrNull()?.nullIfEmpty()
             ?: throw AuthRequiredException(source)
+    }
+
+    /**
+     * Session state is verified from the rendered page rather than cookie names, since WordPress
+     * may keep stale/expired logged-in cookies and the cookie jar can lag after WebView login.
+     */
+    private fun isLoggedIn(doc: Document): Boolean {
+        if (doc.selectFirst("form#loginform") != null) return false
+        if (doc.text().contains("You need to Login", ignoreCase = true)) return false
+        return doc.selectFirst(
+            "#wp-admin-bar-my-account, a[href*='/logout'], a[href*='action=logout'], " +
+                "a[href*='/profile/'], a[href*='/account/']",
+        ) != null
     }
 
     private suspend fun fetchTags(): Set<MangaTag> =
